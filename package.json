@@ -4,7 +4,7 @@
   "private": false,
   "description": "外卖吃啥：免登录、无放回随机袋驱动的外卖决策小工具",
   "scripts": {
-    "test": "node --test tests/app.test.js",
+    "test": "node --test tests/app.test.js tests/*.test.mjs",
     "serve": "python -m http.server 4173"
   },
   "license": "UNLICENSED"

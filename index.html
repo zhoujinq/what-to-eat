@@ -341,7 +341,7 @@
       function drawNext(foods, bag = [], lastId = null, rng = Math.random) {
         if (!foods.length) return { item: null, bag: [], reshuffled: false };
         const validIds = new Set(foods.map(food => food.id));
-        let queue = bag.filter(id => validIds.has(id));
+        let queue = [...new Set(bag.filter(id => validIds.has(id)))];
         const reshuffled = queue.length === 0;
         if (reshuffled) queue = createBag(foods, rng);
         if (queue.length > 1 && queue[0] === lastId) {
@@ -416,7 +416,7 @@
             category: CATEGORIES.includes(raw.filters.category) ? raw.filters.category : '全部'
           };
         }
-        if (Array.isArray(raw.bag)) base.bag = raw.bag.filter(id => typeof id === 'string');
+        if (Array.isArray(raw.bag)) base.bag = [...new Set(raw.bag.filter(id => typeof id === 'string'))];
         if (typeof raw.lastResultId === 'string') base.lastResultId = raw.lastResultId;
         if (Number.isFinite(raw.rotation) && raw.rotation >= 0) base.rotation = raw.rotation;
         return base;
@@ -646,6 +646,7 @@
         elements.again.disabled = value;
         elements.copy.disabled = value;
         elements.accept.disabled = value || Boolean(state.history.find(item => item.id === currentHistoryId)?.accepted);
+        elements.clearHistory.disabled = value || state.history.length === 0;
         elements.filterForm.querySelectorAll('select, button').forEach(control => { control.disabled = value; });
       }
 
@@ -669,7 +670,7 @@
         const duration = reducedMotion.matches ? 0 : 1700;
         elements.rotor.style.transition = duration ? `transform ${duration}ms cubic-bezier(0.12, 0.72, 0.12, 1)` : 'none';
         requestAnimationFrame(() => { elements.rotor.style.transform = `rotate(${state.rotation}deg)`; });
-        elements.notice.textContent = draw.reshuffled ? (hadResult && !continuingRound ? '上一轮抽完了，已重新洗牌；不会紧接着抽到同一个。' : `已洗牌，本轮 ${pool.length} 个候选，抽完前不重复。`) : '';
+        elements.notice.textContent = draw.reshuffled ? (pool.length === 1 ? '当前只有 1 个候选，每次都会抽到它。' : (hadResult && !continuingRound ? '上一轮抽完了，已重新洗牌；不会紧接着抽到同一个。' : `已洗牌，本轮 ${pool.length} 个候选，抽完前不重复。`)) : '';
         await new Promise(resolve => setTimeout(resolve, duration + 40));
         const entry = { id: `draw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, foodId: draw.item.id, foodName: draw.item.name, createdAt: new Date().toISOString(), accepted: false };
         state.history = Core.addHistory(state.history, entry, 8);
@@ -714,6 +715,7 @@
       elements.again.addEventListener('click', spin);
       elements.copy.addEventListener('click', copyResult);
       elements.accept.addEventListener('click', () => {
+        if (spinning) return;
         const entry = state.history.find(item => item.id === currentHistoryId);
         const food = getCurrentFood();
         if (!entry || !food) return;
@@ -734,6 +736,7 @@
         showToast('筛选已清空，全部候选归队。');
       });
       elements.clearHistory.addEventListener('click', () => {
+        if (spinning) return;
         state.history = [];
         state.lastResultId = null;
         currentHistoryId = null;
