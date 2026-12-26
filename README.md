@@ -44,6 +44,8 @@ npm test
 ## 测试与验收
 
 - `tests/app.test.js`：16 条 Node 原生测试，覆盖筛选、随机袋、跨轮防重、转盘落点、边界抖动、自定义菜、历史、存档和复制文本。
+- `tests/e2e.test.mjs`：无头浏览器交互测试。
+- `tests/hardening.test.mjs`：空菜单、单项、全部停用、同名去重、损坏存档、组合键不误触、键盘焦点和 1440×900 / 390×844 布局回归。
 - `tests/responsive.html`：独立 iframe 视口验收页，通过 `w`、`h`、`scale` 查询参数检查桌面和手机布局。
 - `docs/验收记录.md`：v0.1.0 的真实浏览器验收与发布记录。
 - `docs/需求依赖矩阵.md`：MVP 范围、依赖顺序、设计计划、公开边界和非目标。
@@ -73,6 +75,8 @@ what-to-eat/
 ├── package.json            # 版本与测试/本地服务命令
 ├── tests/
 │   ├── app.test.js         # 16 条自动化测试
+│   ├── e2e.test.mjs        # 无头浏览器交互测试
+│   ├── hardening.test.mjs  # 边界、去重、组合键与焦点回归
 │   └── responsive.html     # 桌面/手机视口验收工具
 ├── docs/
 │   ├── 需求依赖矩阵.md
