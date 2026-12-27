@@ -412,9 +412,15 @@
         }) : [];
         if (foods.length) base.foods = foods;
         if (Array.isArray(raw.history)) {
-          base.history = raw.history.filter(item => item && typeof item === 'object' && item.id && item.foodId).slice(0, 8).map(item => ({
-            id: String(item.id), foodId: String(item.foodId), foodName: clampText(item.foodName, 24), createdAt: typeof item.createdAt === 'string' ? item.createdAt : '', accepted: Boolean(item.accepted)
-          }));
+          // 损坏存档里两条记录可能共用一个 id；确认「就吃这个」时按 id 找记录，会标到另一条上。
+          const usedHistoryIds = new Set();
+          base.history = raw.history.filter(item => item && typeof item === 'object' && item.id && item.foodId).slice(0, 8).map(item => {
+            const originalId = String(item.id);
+            let id = originalId;
+            for (let suffix = 2; usedHistoryIds.has(id); suffix += 1) id = originalId + '-' + suffix;
+            usedHistoryIds.add(id);
+            return { id, foodId: String(item.foodId), foodName: clampText(item.foodName, 24), createdAt: typeof item.createdAt === 'string' ? item.createdAt : '', accepted: Boolean(item.accepted) };
+          });
         }
         if (raw.filters && typeof raw.filters === 'object') {
           const budget = Number(raw.filters.budget);
@@ -583,6 +589,11 @@
         });
       }
 
+      function focusMenuControl(foodId) {
+        const target = [...elements.menuList.querySelectorAll('input[data-action="toggle"]')].find(control => control.dataset.id === foodId);
+        if (target) target.focus({ preventScroll: true });
+      }
+
       function renderMenu() {
         elements.menuList.replaceChildren();
         elements.menuCount.textContent = `${state.foods.length} 道菜 · ${state.foods.filter(food => !food.disabled).length} 道启用`;
@@ -724,7 +735,10 @@
       async function copyResult() {
         const food = getCurrentFood();
         if (!food) return;
-        const text = Core.formatResult(food, new Date());
+        // 决定时间取这次抽中时写下的记录时间；刷新后再复制，也不应变成复制时的时间。
+        const entry = state.history.find(item => item.id === currentHistoryId && item.foodId === food.id);
+        const decidedAt = entry?.createdAt ? new Date(entry.createdAt) : null;
+        const text = Core.formatResult(food, decidedAt && !Number.isNaN(decidedAt.getTime()) ? decidedAt : new Date());
         try {
           await navigator.clipboard.writeText(text);
           showToast('结果已复制，发给你的饭搭子吧。');
@@ -777,8 +791,13 @@
       });
       elements.menuList.addEventListener('change', event => {
         const checkbox = event.target.closest('input[data-action="toggle"]');
-        if (!checkbox || spinning) return;
+        if (!checkbox) return;
         const food = state.foods.find(item => item.id === checkbox.dataset.id);
+        if (spinning) {
+          // 抽取中不改菜库，但勾选框已被浏览器翻转，要拨回与实际状态一致。
+          if (food) checkbox.checked = !food.disabled;
+          return;
+        }
         if (!food) return;
         food.disabled = !checkbox.checked;
         resetDecision();
@@ -786,12 +805,14 @@
         renderWheel();
         renderResult();
         renderMenu();
+        focusMenuControl(food.id);
       });
       elements.menuList.addEventListener('click', event => {
         const button = event.target.closest('button[data-action="delete"]');
         if (!button || spinning) return;
         const food = state.foods.find(item => item.id === button.dataset.id);
         if (!food?.custom) return;
+        const position = state.foods.indexOf(food);
         state.foods = state.foods.filter(item => item.id !== food.id);
         state.history = state.history.filter(item => item.foodId !== food.id);
         resetDecision();
@@ -800,6 +821,8 @@
         renderResult();
         renderHistory();
         renderMenu();
+        const neighbour = state.foods[Math.min(position, state.foods.length - 1)];
+        if (neighbour) focusMenuControl(neighbour.id);
         showToast(`已从菜库删除「${food.name}」。`);
       });
       elements.foodForm.addEventListener('submit', event => {
