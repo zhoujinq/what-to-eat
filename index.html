@@ -257,7 +257,7 @@
     <div class="lower-grid">
       <section class="panel" aria-labelledby="historyTitle">
         <div class="panel-header">
-          <h2 id="historyTitle">最近转到</h2>
+          <h2 id="historyTitle" tabindex="-1">最近转到</h2>
           <button class="text-button" id="clearHistory" type="button">清空记录</button>
         </div>
         <p class="empty-state" id="historyEmpty">还没有记录。第一顿，从转一下开始。</p>
@@ -743,14 +743,21 @@
           await navigator.clipboard.writeText(text);
           showToast('结果已复制，发给你的饭搭子吧。');
         } catch (error) {
+          const focused = document.activeElement;
           const textarea = document.createElement('textarea');
           textarea.value = text;
           textarea.style.position = 'fixed';
           textarea.style.opacity = '0';
           document.body.append(textarea);
           textarea.select();
-          const copied = document.execCommand('copy');
-          textarea.remove();
+          let copied = false;
+          try { copied = document.execCommand('copy'); }
+          catch (copyError) { copied = false; }
+          finally {
+            textarea.remove();
+            // 备用复制会把焦点挪到临时输入框，移除后要还回原来的按钮。
+            if (focused instanceof HTMLElement && focused !== document.body && document.contains(focused)) focused.focus({ preventScroll: true });
+          }
           showToast(copied ? '结果已复制，发给你的饭搭子吧。' : '复制没成功，可以手动记下这道答案。');
         }
       }
@@ -763,10 +770,13 @@
         const entry = state.history.find(item => item.id === currentHistoryId);
         const food = getCurrentFood();
         if (!entry || !food) return;
+        const hadFocus = document.activeElement === elements.accept;
         entry.accepted = true;
         saveState();
         renderResult();
         renderHistory();
+        // 确认后按钮会禁用，键盘焦点若还停在它上面会掉回页面开头，改放到旁边的「再转一次」。
+        if (hadFocus && elements.accept.disabled && !elements.again.disabled) elements.again.focus({ preventScroll: true });
         showToast(`就这么定了：${food.name}。别再偷偷换答案。`);
       });
       [elements.budget, elements.taste, elements.category].forEach(control => control.addEventListener('change', onFilterChange));
@@ -781,12 +791,15 @@
       });
       elements.clearHistory.addEventListener('click', () => {
         if (spinning) return;
+        const hadFocus = document.activeElement === elements.clearHistory;
         state.history = [];
         state.lastResultId = null;
         currentHistoryId = null;
         saveState();
         renderHistory();
         renderResult();
+        // 清空后按钮会禁用，键盘焦点若还停在它上面会掉回页面开头，改放到记录标题上。
+        if (hadFocus && elements.clearHistory.disabled) $('historyTitle').focus({ preventScroll: true });
         showToast('最近记录已清空。');
       });
       elements.menuList.addEventListener('change', event => {
@@ -852,7 +865,25 @@
       elements.restoreDefaults.addEventListener('click', () => {
         if (spinning) return;
         const customs = state.foods.filter(food => food.custom);
-        state.foods = [...Core.DEFAULT_FOODS.map(food => ({ ...food })), ...customs];
+        const restored = Core.DEFAULT_FOODS.map(food => ({ ...food }));
+        const usedIds = new Set(restored.map(food => food.id));
+        const usedNames = new Set(restored.map(food => Core.foodNameKey(food.name)));
+        // 默认菜不在存档里时，自定义菜可能与默认菜重名或占用默认菜 id；直接拼回去会出现重复，重复 id 还会让这道自定义菜删不掉。
+        for (const food of customs) {
+          const nameKey = Core.foodNameKey(food.name);
+          if (usedNames.has(nameKey)) continue;
+          let kept = food;
+          if (usedIds.has(food.id)) {
+            let id;
+            do { id = `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`; } while (usedIds.has(id));
+            kept = { ...food, id };
+            state.history.forEach(entry => { if (entry.foodId === food.id) entry.foodId = id; });
+          }
+          usedIds.add(kept.id);
+          usedNames.add(nameKey);
+          restored.push(kept);
+        }
+        state.foods = restored;
         resetDecision();
         saveState();
         renderAll();
