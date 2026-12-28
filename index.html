@@ -257,7 +257,7 @@
     <div class="lower-grid">
       <section class="panel" aria-labelledby="historyTitle">
         <div class="panel-header">
-          <h2 id="historyTitle">最近转到</h2>
+          <h2 id="historyTitle" tabindex="-1">最近转到</h2>
           <button class="text-button" id="clearHistory" type="button">清空记录</button>
         </div>
         <p class="empty-state" id="historyEmpty">还没有记录。第一顿，从转一下开始。</p>
@@ -317,6 +317,8 @@
 
       const cloneDefaults = () => DEFAULT_FOODS.map(food => ({ ...food }));
       const clampText = (value, max) => String(value ?? '').trim().slice(0, max);
+      const BUDGETS = [0, 20, 25, 30, 40];
+      const foodNameKey = value => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('zh-CN');
 
       function filterFoods(foods, filters = {}) {
         const budget = Number(filters.budget) || 0;
@@ -342,6 +344,8 @@
         if (!foods.length) return { item: null, bag: [], reshuffled: false };
         const validIds = new Set(foods.map(food => food.id));
         let queue = [...new Set(bag.filter(id => validIds.has(id)))];
+        // 已抽出的上一结果不应再留在本轮剩余袋里；损坏存档若把它塞回去，会在一轮内连着重复。
+        if (lastId && foods.length > 1) queue = queue.filter(id => id !== lastId);
         const reshuffled = queue.length === 0;
         if (reshuffled) queue = createBag(foods, rng);
         if (queue.length > 1 && queue[0] === lastId) {
@@ -397,21 +401,31 @@
         const base = { foods: cloneDefaults(), history: [], filters: { budget: 0, taste: '全部', category: '全部' }, bag: [], lastResultId: null, rotation: 0 };
         if (!raw || typeof raw !== 'object') return base;
         const seen = new Set();
+        const seenNames = new Set();
         const foods = Array.isArray(raw.foods) ? raw.foods.map(sanitizeFood).filter(food => {
           if (!food || seen.has(food.id)) return false;
+          const nameKey = foodNameKey(food.name);
+          if (!nameKey || seenNames.has(nameKey)) return false;
           seen.add(food.id);
+          seenNames.add(nameKey);
           return true;
         }) : [];
         if (foods.length) base.foods = foods;
         if (Array.isArray(raw.history)) {
-          base.history = raw.history.filter(item => item && typeof item === 'object' && item.id && item.foodId).slice(0, 8).map(item => ({
-            id: String(item.id), foodId: String(item.foodId), foodName: clampText(item.foodName, 24), createdAt: item.createdAt || '', accepted: Boolean(item.accepted)
-          }));
+          // 损坏存档里两条记录可能共用一个 id；确认「就吃这个」时按 id 找记录，会标到另一条上。
+          const usedHistoryIds = new Set();
+          base.history = raw.history.filter(item => item && typeof item === 'object' && item.id && item.foodId).slice(0, 8).map(item => {
+            const originalId = String(item.id);
+            let id = originalId;
+            for (let suffix = 2; usedHistoryIds.has(id); suffix += 1) id = originalId + '-' + suffix;
+            usedHistoryIds.add(id);
+            return { id, foodId: String(item.foodId), foodName: clampText(item.foodName, 24), createdAt: typeof item.createdAt === 'string' ? item.createdAt : '', accepted: Boolean(item.accepted) };
+          });
         }
         if (raw.filters && typeof raw.filters === 'object') {
           const budget = Number(raw.filters.budget);
           base.filters = {
-            budget: Number.isFinite(budget) && budget >= 0 ? budget : 0,
+            budget: BUDGETS.includes(budget) ? budget : 0,
             taste: TASTES.includes(raw.filters.taste) ? raw.filters.taste : '全部',
             category: CATEGORIES.includes(raw.filters.category) ? raw.filters.category : '全部'
           };
@@ -429,7 +443,7 @@
         return `今天吃：${food.name}\n${food.category} · ${food.taste} · 约 ¥${food.price} · 预计 ${food.eta} 分钟\n决定时间：${stamp}\n—— 由「外卖吃啥 ${VERSION}」拍板`;
       }
 
-      window.WaimaiCore = { VERSION, DEFAULT_FOODS, TASTES, CATEGORIES, filterFoods, createBag, drawNext, computeSpinRotation, createCustomFood, addHistory, normalizeState, formatResult };
+      window.WaimaiCore = { VERSION, DEFAULT_FOODS, TASTES, CATEGORIES, BUDGETS, foodNameKey, filterFoods, createBag, drawNext, computeSpinRotation, createCustomFood, addHistory, normalizeState, formatResult };
     })();
   </script>
 
@@ -451,6 +465,7 @@
       let currentHistoryId = state.history.find(item => item.foodId === state.lastResultId)?.id || null;
       let spinning = false;
       let toastTimer = null;
+      let focusBeforeSpin = null;
 
       function loadState() {
         try {
@@ -574,6 +589,11 @@
         });
       }
 
+      function focusMenuControl(foodId) {
+        const target = [...elements.menuList.querySelectorAll('input[data-action="toggle"]')].find(control => control.dataset.id === foodId);
+        if (target) target.focus({ preventScroll: true });
+      }
+
       function renderMenu() {
         elements.menuList.replaceChildren();
         elements.menuCount.textContent = `${state.foods.length} 道菜 · ${state.foods.filter(food => !food.disabled).length} 道启用`;
@@ -639,8 +659,18 @@
         renderMenu();
       }
 
+      function restoreSpinFocus() {
+        if (focusBeforeSpin instanceof HTMLElement && document.contains(focusBeforeSpin) && !focusBeforeSpin.disabled && focusBeforeSpin.offsetParent !== null) {
+          focusBeforeSpin.focus({ preventScroll: true });
+        }
+        focusBeforeSpin = null;
+      }
+
       function setSpinning(value) {
         spinning = value;
+        if (value && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          focusBeforeSpin = document.activeElement;
+        }
         elements.spin.disabled = value || getPool().length === 0;
         elements.spin.innerHTML = value ? '抽取中<small>WAIT</small>' : '转一下<small>GO</small>';
         elements.again.disabled = value;
@@ -648,6 +678,16 @@
         elements.accept.disabled = value || Boolean(state.history.find(item => item.id === currentHistoryId)?.accepted);
         elements.clearHistory.disabled = value || state.history.length === 0;
         elements.filterForm.querySelectorAll('select, button').forEach(control => { control.disabled = value; });
+      }
+
+      function blockModifiedActivation(event) {
+        if (!(event.ctrlKey || event.metaKey || event.altKey)) return;
+        if (event.key !== ' ' && event.key !== 'Enter' && event.code !== 'Space') return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (!target.closest('button, summary')) return;
+        event.preventDefault();
+        event.stopPropagation();
       }
 
       async function spin() {
@@ -662,7 +702,7 @@
         elements.resultMeta.textContent = `${pool.length} 个候选，公平洗牌中`;
         elements.resultNote.textContent = '别催，好饭值得转这一下。';
         const draw = Core.drawNext(pool, state.bag, state.lastResultId);
-        if (!draw.item) { setSpinning(false); return; }
+        if (!draw.item) { setSpinning(false); restoreSpinFocus(); return; }
         state.bag = draw.bag;
         state.lastResultId = draw.item.id;
         const selectedIndex = pool.findIndex(food => food.id === draw.item.id);
@@ -680,6 +720,7 @@
         renderResult();
         renderHistory();
         renderPoolStatus();
+        restoreSpinFocus();
       }
 
       function onFilterChange() {
@@ -694,19 +735,29 @@
       async function copyResult() {
         const food = getCurrentFood();
         if (!food) return;
-        const text = Core.formatResult(food, new Date());
+        // 决定时间取这次抽中时写下的记录时间；刷新后再复制，也不应变成复制时的时间。
+        const entry = state.history.find(item => item.id === currentHistoryId && item.foodId === food.id);
+        const decidedAt = entry?.createdAt ? new Date(entry.createdAt) : null;
+        const text = Core.formatResult(food, decidedAt && !Number.isNaN(decidedAt.getTime()) ? decidedAt : new Date());
         try {
           await navigator.clipboard.writeText(text);
           showToast('结果已复制，发给你的饭搭子吧。');
         } catch (error) {
+          const focused = document.activeElement;
           const textarea = document.createElement('textarea');
           textarea.value = text;
           textarea.style.position = 'fixed';
           textarea.style.opacity = '0';
           document.body.append(textarea);
           textarea.select();
-          const copied = document.execCommand('copy');
-          textarea.remove();
+          let copied = false;
+          try { copied = document.execCommand('copy'); }
+          catch (copyError) { copied = false; }
+          finally {
+            textarea.remove();
+            // 备用复制会把焦点挪到临时输入框，移除后要还回原来的按钮。
+            if (focused instanceof HTMLElement && focused !== document.body && document.contains(focused)) focused.focus({ preventScroll: true });
+          }
           showToast(copied ? '结果已复制，发给你的饭搭子吧。' : '复制没成功，可以手动记下这道答案。');
         }
       }
@@ -719,10 +770,13 @@
         const entry = state.history.find(item => item.id === currentHistoryId);
         const food = getCurrentFood();
         if (!entry || !food) return;
+        const hadFocus = document.activeElement === elements.accept;
         entry.accepted = true;
         saveState();
         renderResult();
         renderHistory();
+        // 确认后按钮会禁用，键盘焦点若还停在它上面会掉回页面开头，改放到旁边的「再转一次」。
+        if (hadFocus && elements.accept.disabled && !elements.again.disabled) elements.again.focus({ preventScroll: true });
         showToast(`就这么定了：${food.name}。别再偷偷换答案。`);
       });
       [elements.budget, elements.taste, elements.category].forEach(control => control.addEventListener('change', onFilterChange));
@@ -737,18 +791,26 @@
       });
       elements.clearHistory.addEventListener('click', () => {
         if (spinning) return;
+        const hadFocus = document.activeElement === elements.clearHistory;
         state.history = [];
         state.lastResultId = null;
         currentHistoryId = null;
         saveState();
         renderHistory();
         renderResult();
+        // 清空后按钮会禁用，键盘焦点若还停在它上面会掉回页面开头，改放到记录标题上。
+        if (hadFocus && elements.clearHistory.disabled) $('historyTitle').focus({ preventScroll: true });
         showToast('最近记录已清空。');
       });
       elements.menuList.addEventListener('change', event => {
         const checkbox = event.target.closest('input[data-action="toggle"]');
-        if (!checkbox || spinning) return;
+        if (!checkbox) return;
         const food = state.foods.find(item => item.id === checkbox.dataset.id);
+        if (spinning) {
+          // 抽取中不改菜库，但勾选框已被浏览器翻转，要拨回与实际状态一致。
+          if (food) checkbox.checked = !food.disabled;
+          return;
+        }
         if (!food) return;
         food.disabled = !checkbox.checked;
         resetDecision();
@@ -756,12 +818,14 @@
         renderWheel();
         renderResult();
         renderMenu();
+        focusMenuControl(food.id);
       });
       elements.menuList.addEventListener('click', event => {
         const button = event.target.closest('button[data-action="delete"]');
         if (!button || spinning) return;
         const food = state.foods.find(item => item.id === button.dataset.id);
         if (!food?.custom) return;
+        const position = state.foods.indexOf(food);
         state.foods = state.foods.filter(item => item.id !== food.id);
         state.history = state.history.filter(item => item.foodId !== food.id);
         resetDecision();
@@ -770,6 +834,8 @@
         renderResult();
         renderHistory();
         renderMenu();
+        const neighbour = state.foods[Math.min(position, state.foods.length - 1)];
+        if (neighbour) focusMenuControl(neighbour.id);
         showToast(`已从菜库删除「${food.name}」。`);
       });
       elements.foodForm.addEventListener('submit', event => {
@@ -779,6 +845,11 @@
         try {
           const id = `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
           const food = Core.createCustomFood(Object.fromEntries(data.entries()), id);
+          const nameKey = Core.foodNameKey(food.name);
+          if (state.foods.some(item => Core.foodNameKey(item.name) === nameKey)) {
+            showToast(`菜库里已经有「${food.name}」，不用再加一次。`);
+            return;
+          }
           state.foods.push(food);
           resetDecision();
           saveState();
@@ -794,12 +865,33 @@
       elements.restoreDefaults.addEventListener('click', () => {
         if (spinning) return;
         const customs = state.foods.filter(food => food.custom);
-        state.foods = [...Core.DEFAULT_FOODS.map(food => ({ ...food })), ...customs];
+        const restored = Core.DEFAULT_FOODS.map(food => ({ ...food }));
+        const usedIds = new Set(restored.map(food => food.id));
+        const usedNames = new Set(restored.map(food => Core.foodNameKey(food.name)));
+        // 默认菜不在存档里时，自定义菜可能与默认菜重名或占用默认菜 id；直接拼回去会出现重复，重复 id 还会让这道自定义菜删不掉。
+        for (const food of customs) {
+          const nameKey = Core.foodNameKey(food.name);
+          if (usedNames.has(nameKey)) continue;
+          let kept = food;
+          if (usedIds.has(food.id)) {
+            let id;
+            do { id = `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`; } while (usedIds.has(id));
+            kept = { ...food, id };
+            state.history.forEach(entry => { if (entry.foodId === food.id) entry.foodId = id; });
+          }
+          usedIds.add(kept.id);
+          usedNames.add(nameKey);
+          restored.push(kept);
+        }
+        state.foods = restored;
         resetDecision();
         saveState();
         renderAll();
         showToast('默认 12 道菜已恢复，自定义菜保留。');
       });
+
+      document.addEventListener('keydown', blockModifiedActivation, true);
+      document.addEventListener('keyup', blockModifiedActivation, true);
 
       renderAll();
     })();
