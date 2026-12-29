@@ -376,6 +376,10 @@
         return { id: String(id || `custom-${Date.now().toString(36)}`), name, category, taste, price, eta, note: clampText(input.note, 60) || '你自己加的答案，应该不会踩雷。', custom: true, disabled: false };
       }
 
+      function readBoolean(value) {
+        return value === true || value === 'true';
+      }
+
       function sanitizeFood(food) {
         if (!food || typeof food !== 'object' || !food.id || !clampText(food.name, 24)) return null;
         const price = Number(food.price);
@@ -388,8 +392,8 @@
           price: Number.isFinite(price) && price > 0 && price <= 999 ? price : 25,
           eta: Number.isFinite(eta) && eta >= 5 && eta <= 180 ? eta : 30,
           note: clampText(food.note, 60) || '这道菜还没写备注，先交给胃口。',
-          custom: Boolean(food.custom),
-          disabled: Boolean(food.disabled)
+          custom: readBoolean(food.custom),
+          disabled: readBoolean(food.disabled)
         };
       }
 
@@ -419,7 +423,7 @@
             let id = originalId;
             for (let suffix = 2; usedHistoryIds.has(id); suffix += 1) id = originalId + '-' + suffix;
             usedHistoryIds.add(id);
-            return { id, foodId: String(item.foodId), foodName: clampText(item.foodName, 24), createdAt: typeof item.createdAt === 'string' ? item.createdAt : '', accepted: Boolean(item.accepted) };
+            return { id, foodId: String(item.foodId), foodName: clampText(item.foodName, 24), createdAt: typeof item.createdAt === 'string' ? item.createdAt : '', accepted: readBoolean(item.accepted) };
           });
         }
         if (raw.filters && typeof raw.filters === 'object') {
@@ -431,8 +435,11 @@
           };
         }
         if (Array.isArray(raw.bag)) base.bag = [...new Set(raw.bag.filter(id => typeof id === 'string'))];
-        if (typeof raw.lastResultId === 'string') base.lastResultId = raw.lastResultId;
-        if (Number.isFinite(raw.rotation) && raw.rotation >= 0) base.rotation = raw.rotation;
+        if (typeof raw.lastResultId === 'string') {
+          const lastFood = base.foods.find(food => food.id === raw.lastResultId);
+          base.lastResultId = lastFood?.disabled ? null : raw.lastResultId;
+        }
+        if (Number.isFinite(raw.rotation) && raw.rotation >= 0) base.rotation = raw.rotation % 360;
         return base;
       }
 
@@ -461,6 +468,18 @@
         historyList: $('historyList'), historyEmpty: $('historyEmpty'), clearHistory: $('clearHistory'), menuList: $('menuList'), menuCount: $('menuCount'),
         foodForm: $('foodForm'), restoreDefaults: $('restoreDefaults'), toast: $('toast')
       };
+      let knownStorage = null;
+
+      function readSaved() {
+        try { return { ok: true, raw: localStorage.getItem(STORAGE_KEY) }; }
+        catch (error) { return { ok: false, raw: null }; }
+      }
+
+      function decodeSaved(raw) {
+        try { return Core.normalizeState(raw ? JSON.parse(raw) : null); }
+        catch (error) { return Core.normalizeState(null); }
+      }
+
       let state = loadState();
       let currentHistoryId = state.history.find(item => item.foodId === state.lastResultId)?.id || null;
       let spinning = false;
@@ -468,17 +487,17 @@
       let focusBeforeSpin = null;
 
       function loadState() {
-        try {
-          const saved = localStorage.getItem(STORAGE_KEY);
-          return Core.normalizeState(saved ? JSON.parse(saved) : null);
-        } catch (error) {
-          return Core.normalizeState(null);
-        }
+        const saved = readSaved();
+        knownStorage = saved.raw;
+        return decodeSaved(saved.raw);
       }
 
       function saveState() {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-        catch (error) { showToast('浏览器没让保存，但这把仍可正常转。'); }
+        try {
+          const raw = JSON.stringify(state);
+          localStorage.setItem(STORAGE_KEY, raw);
+          knownStorage = raw;
+        } catch (error) { showToast('浏览器没让保存，但这把仍可正常转。'); }
       }
 
       function showToast(message) {
@@ -692,8 +711,14 @@
 
       async function spin() {
         if (spinning) return;
+        syncState();
         const pool = getPool();
         if (!pool.length) { showToast('当前没有候选，先放宽筛选或启用几道菜。'); return; }
+        const spinStart = {
+          filters: JSON.stringify(state.filters),
+          foods: JSON.stringify(state.foods),
+          historyIds: new Set(state.history.map(item => item.id))
+        };
         const continuingRound = state.bag.some(id => pool.some(food => food.id === id));
         const hadResult = Boolean(state.lastResultId);
         setSpinning(true);
@@ -713,26 +738,130 @@
         elements.notice.textContent = draw.reshuffled ? (pool.length === 1 ? '当前只有 1 个候选，每次都会抽到它。' : (hadResult && !continuingRound ? '上一轮抽完了，已重新洗牌；不会紧接着抽到同一个。' : `已洗牌，本轮 ${pool.length} 个候选，抽完前不重复。`)) : '';
         await new Promise(resolve => setTimeout(resolve, duration + 40));
         const entry = { id: `draw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, foodId: draw.item.id, foodName: draw.item.name, createdAt: new Date().toISOString(), accepted: false };
-        state.history = Core.addHistory(state.history, entry, 8);
-        currentHistoryId = entry.id;
+        const saved = readSaved();
+        const changedElsewhere = saved.ok && saved.raw !== knownStorage;
+        if (changedElsewhere) {
+          // 另一页面在本次转动期间改过存档：以最新存档为基础，只并入这次抽取结果。
+          const localRotation = state.rotation;
+          const localBag = state.bag;
+          state = decodeSaved(saved.raw);
+          knownStorage = saved.raw;
+          const latestFood = state.foods.find(food => food.id === draw.item.id && food.name === draw.item.name);
+          const otherDrew = state.history.some(item => !spinStart.historyIds.has(item.id));
+          if (latestFood) state.history = Core.addHistory(state.history, entry, 8);
+          const contextChanged = JSON.stringify(state.filters) !== spinStart.filters || JSON.stringify(state.foods) !== spinStart.foods;
+          if (contextChanged) {
+            state.bag = state.bag.filter(id => id !== draw.item.id);
+          } else if (otherDrew) {
+            state.bag = state.bag.filter(id => id !== draw.item.id && localBag.includes(id));
+          } else {
+            // 另一页面只确认或清空了记录，保留本次抽取洗好的随机袋。
+            state.bag = localBag;
+          }
+          const latestPool = Core.filterFoods(state.foods, state.filters);
+          const latestIndex = latestFood ? latestPool.findIndex(food => food.id === latestFood.id) : -1;
+          if (latestIndex >= 0) {
+            state.lastResultId = latestFood.id;
+            currentHistoryId = entry.id;
+            state.rotation = localRotation % 360;
+            const pointer = (360 - state.rotation) % 360;
+            const landed = Math.floor(pointer / (360 / latestPool.length));
+            if (landed !== latestIndex) {
+              state.rotation = Core.computeSpinRotation(state.rotation, latestIndex, latestPool.length, () => 0.5) % 360;
+            }
+          } else {
+            state.lastResultId = null;
+            currentHistoryId = null;
+          }
+          elements.notice.textContent = '';
+          elements.rotor.style.transition = 'none';
+        } else {
+          state.history = Core.addHistory(state.history, entry, 8);
+          currentHistoryId = entry.id;
+        }
         saveState();
         setSpinning(false);
-        renderResult();
-        renderHistory();
-        renderPoolStatus();
+        if (changedElsewhere) {
+          const active = document.activeElement;
+          const menuId = active instanceof Element && elements.menuList.contains(active) && active.dataset.action === 'toggle' ? active.dataset.id : null;
+          renderAll();
+          if (menuId) focusMenuControl(menuId);
+        } else {
+          renderResult();
+          renderHistory();
+          renderPoolStatus();
+        }
         restoreSpinFocus();
       }
 
-      function onFilterChange() {
+      function syncState() {
+        if (spinning) return false;
+        const saved = readSaved();
+        if (!saved.ok || saved.raw === knownStorage) return false;
+        const active = document.activeElement;
+        const inMenu = active instanceof Element && elements.menuList.contains(active);
+        const menuControl = inMenu ? { id: active.dataset.id, action: active.dataset.action } : null;
+        knownStorage = saved.raw;
+        state = decodeSaved(saved.raw);
+        currentHistoryId = state.history.find(item => item.foodId === state.lastResultId)?.id || null;
+        elements.notice.textContent = '';
+        elements.rotor.style.transition = 'none';
+        renderAll();
+        if (menuControl) {
+          const controls = [...elements.menuList.querySelectorAll('[data-action]')];
+          const target = controls.find(control => control.dataset.id === menuControl.id && control.dataset.action === menuControl.action)
+            || controls.find(control => control.dataset.action === 'toggle');
+          if (target) target.focus({ preventScroll: true });
+        } else if (active instanceof HTMLElement && active !== document.body) {
+          if (elements.resultActions.contains(active) && (elements.resultActions.hidden || active.disabled)) {
+            if (!elements.spin.disabled) elements.spin.focus({ preventScroll: true });
+          } else if (active === elements.clearHistory && active.disabled) {
+            $('historyTitle').focus({ preventScroll: true });
+          } else if (document.activeElement !== active && document.contains(active) && !active.disabled) {
+            active.focus({ preventScroll: true });
+          }
+        }
+        return true;
+      }
+
+      window.addEventListener('storage', event => {
+        if (event.key !== null && event.key !== STORAGE_KEY) return;
+        try {
+          if (event.storageArea && event.storageArea !== window.localStorage) return;
+        } catch (error) {
+          return;
+        }
+        // 抽取尚未结束时先不打断动画，结束保存前会读取最新存档并合并。
+        syncState();
+      });
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) syncState();
+      });
+
+      function onFilterChange(event) {
         if (spinning) return;
-        state.filters = { budget: Number(elements.budget.value), taste: elements.taste.value, category: elements.category.value };
+        const fields = { budget: elements.budget, taste: elements.taste, category: elements.category };
+        const selected = { budget: Number(elements.budget.value), taste: elements.taste.value, category: elements.category.value };
+        const changed = syncState();
+        const field = Object.keys(fields).find(key => fields[key] === event.target);
+        state.filters = changed && field ? { ...state.filters, [field]: selected[field] } : selected;
+        syncFilterControls();
         resetDecision();
         saveState();
         renderWheel();
         renderResult();
       }
 
+      function syncDisplayedResult() {
+        const seenId = currentHistoryId;
+        const seenFood = state.lastResultId;
+        // 另一页面已换成别的结果时，不把这次点击作用到用户尚未看到的新结果上。
+        if (syncState() && (seenId !== currentHistoryId || seenFood !== state.lastResultId)) return false;
+        return true;
+      }
+
       async function copyResult() {
+        if (!syncDisplayedResult()) return;
         const food = getCurrentFood();
         if (!food) return;
         // 决定时间取这次抽中时写下的记录时间；刷新后再复制，也不应变成复制时的时间。
@@ -767,6 +896,7 @@
       elements.copy.addEventListener('click', copyResult);
       elements.accept.addEventListener('click', () => {
         if (spinning) return;
+        if (!syncDisplayedResult()) return;
         const entry = state.history.find(item => item.id === currentHistoryId);
         const food = getCurrentFood();
         if (!entry || !food) return;
@@ -781,6 +911,7 @@
       });
       [elements.budget, elements.taste, elements.category].forEach(control => control.addEventListener('change', onFilterChange));
       elements.resetFilters.addEventListener('click', () => {
+        syncState();
         state.filters = { budget: 0, taste: '全部', category: '全部' };
         resetDecision();
         saveState();
@@ -792,6 +923,7 @@
       elements.clearHistory.addEventListener('click', () => {
         if (spinning) return;
         const hadFocus = document.activeElement === elements.clearHistory;
+        syncState();
         state.history = [];
         state.lastResultId = null;
         currentHistoryId = null;
@@ -805,6 +937,7 @@
       elements.menuList.addEventListener('change', event => {
         const checkbox = event.target.closest('input[data-action="toggle"]');
         if (!checkbox) return;
+        syncState();
         const food = state.foods.find(item => item.id === checkbox.dataset.id);
         if (spinning) {
           // 抽取中不改菜库，但勾选框已被浏览器翻转，要拨回与实际状态一致。
@@ -823,6 +956,7 @@
       elements.menuList.addEventListener('click', event => {
         const button = event.target.closest('button[data-action="delete"]');
         if (!button || spinning) return;
+        syncState();
         const food = state.foods.find(item => item.id === button.dataset.id);
         if (!food?.custom) return;
         const position = state.foods.indexOf(food);
@@ -841,6 +975,7 @@
       elements.foodForm.addEventListener('submit', event => {
         event.preventDefault();
         if (spinning) return;
+        syncState();
         const data = new FormData(elements.foodForm);
         try {
           const id = `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -864,6 +999,7 @@
       });
       elements.restoreDefaults.addEventListener('click', () => {
         if (spinning) return;
+        syncState();
         const customs = state.foods.filter(food => food.custom);
         const restored = Core.DEFAULT_FOODS.map(food => ({ ...food }));
         const usedIds = new Set(restored.map(food => food.id));

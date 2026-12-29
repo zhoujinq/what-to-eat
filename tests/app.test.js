@@ -174,12 +174,12 @@ test('损坏存档会回退到可用默认状态', () => {
 test('有效自定义菜、筛选和历史可穿过存档规范化', () => {
   const core = loadCore();
   const custom = core.createCustomFood({ name: '自定义测试', price: 26, eta: 25, category: '米饭', taste: '清淡' }, 'custom-keep');
-  const state = core.normalizeState({ foods: [custom], history: [{ id: 'h1', foodId: custom.id, accepted: true }], filters: { budget: 30, taste: '清淡', category: '米饭' }, bag: [custom.id], lastResultId: custom.id, rotation: 720 });
+  const state = core.normalizeState({ foods: [custom], history: [{ id: 'h1', foodId: custom.id, accepted: true }], filters: { budget: 30, taste: '清淡', category: '米饭' }, bag: [custom.id], lastResultId: custom.id, rotation: 735 });
   assert.equal(state.foods[0].name, '自定义测试');
   assert.equal(state.history[0].id, 'h1');
   assert.equal(state.filters.budget, 30);
   assert.equal(state.bag[0], custom.id);
-  assert.equal(state.rotation, 720);
+  assert.equal(state.rotation, 15);
 });
 
 test('复制文本包含结果、关键信息与版本', () => {
