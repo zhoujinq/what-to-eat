@@ -185,7 +185,7 @@ test('有效自定义菜、筛选和历史可穿过存档规范化', () => {
 test('复制文本包含结果、关键信息与版本', () => {
   const core = loadCore();
   const text = core.formatResult(core.DEFAULT_FOODS[0], new Date('2026-11-21T12:00:00+08:00'));
-  assert.match(text, /外卖吃啥 v0\.1\.0/);
+  assert.match(text, /外卖吃啥 v0\.1\.1/);
   assert.match(text, new RegExp(core.DEFAULT_FOODS[0].name));
   assert.match(text, /2026/);
 });
