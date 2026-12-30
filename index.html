@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#F6F1E7">
-  <meta name="description" content="外卖吃啥 v0.1.0：按预算、口味和品类筛选，用不重复的公平转盘决定今天吃啥。免登录，数据只保存在当前浏览器。">
-  <title>外卖吃啥 v0.1.0 · 转一下就开饭</title>
+  <meta name="description" content="外卖吃啥 v0.1.1：按预算、口味和品类筛选，用不重复的公平转盘决定今天吃啥。免登录，数据只保存在当前浏览器。">
+  <title>外卖吃啥 v0.1.1 · 转一下就开饭</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23235446'/%3E%3Cpath d='M14 30h36c0 14-7 22-18 22S14 44 14 30Z' fill='%23F2C14E'/%3E%3Cpath d='M20 23c6-8 18-8 24 0M25 17c4-5 10-5 14 0' fill='none' stroke='%23F6F1E7' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&family=Noto+Sans+Mono:wght@400;500;600&display=swap">
@@ -172,7 +172,7 @@
       </span>
       <span class="brand-text"><strong>外卖吃啥</strong><span>别再拿“随便”折磨彼此</span></span>
     </div>
-    <span class="version">v0.1.0</span>
+    <span class="version">v0.1.1</span>
   </header>
 
   <main id="main">
@@ -290,14 +290,14 @@
     </div>
   </main>
 
-  <footer><span>原创独立实现 · 不登录 · 不上传菜库和历史</span><span>外卖吃啥 / v0.1.0</span></footer>
+  <footer><span>原创独立实现 · 不登录 · 不上传菜库和历史</span><span>外卖吃啥 / v0.1.1</span></footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <noscript><p style="padding:24px;text-align:center">需要启用 JavaScript 才能转动转盘；页面不需要任何账号或授权。</p></noscript>
 
   <script id="core-logic">
     (() => {
       'use strict';
-      const VERSION = 'v0.1.0';
+      const VERSION = 'v0.1.1';
       const TASTES = ['全部', '清淡', '咸香', '香辣', '鲜甜'];
       const CATEGORIES = ['全部', '米饭', '粉面', '面食', '轻食', '西式'];
       const DEFAULT_FOODS = [
@@ -450,7 +450,195 @@
         return `今天吃：${food.name}\n${food.category} · ${food.taste} · 约 ¥${food.price} · 预计 ${food.eta} 分钟\n决定时间：${stamp}\n—— 由「外卖吃啥 ${VERSION}」拍板`;
       }
 
-      window.WaimaiCore = { VERSION, DEFAULT_FOODS, TASTES, CATEGORIES, BUDGETS, foodNameKey, filterFoods, createBag, drawNext, computeSpinRotation, createCustomFood, addHistory, normalizeState, formatResult };
+      // 本页保存失败后，另一页面又写入存档：以共同基线做三方合并，只应用各自的实际改动。
+      function mergeUnsaved(baseInput, localInput, remoteInput) {
+        const base = normalizeState(baseInput);
+        const local = normalizeState(localInput);
+        const remote = normalizeState(remoteInput);
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        const identity = (a, b) => Boolean(a && b && a.custom === b.custom && foodNameKey(a.name) === foodNameKey(b.name));
+        const pick = (b, l, r) => same(l, b) ? r : l;
+        const byId = list => new Map(list.map(item => [item.id, item]));
+        const bf = byId(base.foods);
+
+        // 恢复默认菜库时，占用默认 id 的自定义菜会换一个新 id。
+        function origins(side) {
+          const map = byId(side.foods);
+          const fromBase = new Map();
+          const toSide = new Map();
+          for (const old of base.foods) {
+            let found = map.get(old.id);
+            if (!identity(found, old)) {
+              const occupant = found;
+              found = occupant && !occupant.custom && old.custom
+                ? side.foods.find(food => identity(food, old) && !bf.has(food.id))
+                : null;
+            }
+            if (found) {
+              fromBase.set(found.id, old);
+              toSide.set(old.id, found);
+            }
+          }
+          return { map, fromBase, toSide };
+        }
+        const lo = origins(local), ro = origins(remote);
+        const foods = [];
+        const lmap = new Map(), rmap = new Map();
+
+        function addFood(food) {
+          const existing = foods.find(item => foodNameKey(item.name) === foodNameKey(food.name));
+          if (existing) return existing;
+          foods.push(food);
+          return food;
+        }
+
+        for (const r of remote.foods) {
+          const b = ro.fromBase.get(r.id);
+          let food = { ...r };
+          if (b) {
+            const l = lo.toSide.get(b.id);
+            if (!l) {
+              rmap.set(r.id, null);
+              continue;
+            }
+            for (const key of Object.keys(l)) food[key] = pick(b[key], l[key], r[key]);
+            if (r.id === b.id && l.id !== b.id) food.id = l.id;
+            food = addFood(food);
+            lmap.set(l.id, food);
+          } else {
+            food = addFood(food);
+          }
+          rmap.set(r.id, food);
+        }
+        for (const l of local.foods) {
+          if (lmap.has(l.id)) continue;
+          if (lo.fromBase.has(l.id)) {
+            lmap.set(l.id, null); // 另一页面已删除
+          } else {
+            lmap.set(l.id, addFood({ ...l }));
+          }
+        }
+
+        // 历史引用若指向已删除的菜，一并移除。
+        for (const [side, map, origin] of [[local, lmap, lo], [remote, rmap, ro]]) {
+          for (const b of base.foods) {
+            if (!origin.map.has(b.id) && !map.has(b.id)) map.set(b.id, null);
+          }
+        }
+
+        const usedFoodIds = new Set();
+        const reservedFoodIds = new Set([...base.foods, ...local.foods, ...remote.foods, ...foods].map(food => food.id));
+        function uniqueId(original, used, reserved = used) {
+          let suffix = 2;
+          while (used.has(original + '-merge-' + suffix) || reserved.has(original + '-merge-' + suffix)) suffix += 1;
+          return original + '-merge-' + suffix;
+        }
+        // 优先让保留原 id 的另一页面菜品使用该 id。
+        const remoteObjects = new Set([...rmap.values()].filter(Boolean));
+        const ordered = [...foods.filter(food => remoteObjects.has(food)), ...foods.filter(food => !remoteObjects.has(food))];
+        for (const food of ordered) {
+          if (usedFoodIds.has(food.id)) food.id = uniqueId(food.id, usedFoodIds, reservedFoodIds);
+          usedFoodIds.add(food.id);
+        }
+
+        function reference(map, id) {
+          if (id == null || !map.has(id)) return id;
+          return map.get(id) ? map.get(id).id : null;
+        }
+        const removed = (map, id) => map.has(id) && map.get(id) === null;
+
+        const hkey = h => JSON.stringify([h.id, h.foodId, h.createdAt]);
+        const bh = new Set(base.history.map(hkey));
+        const lh = new Map(local.history.map(h => [hkey(h), h]));
+        const rh = new Map(remote.history.map(h => [hkey(h), h]));
+        const lhistory = new Map(), rhistory = new Map();
+        const remoteAdded = [], localAdded = [], retained = [];
+
+        for (const r of remote.history) {
+          const key = hkey(r);
+          if ((bh.has(key) && !lh.has(key)) || removed(rmap, r.foodId)) continue;
+          const l = lh.get(key);
+          const item = { ...r, foodId: reference(rmap, r.foodId), accepted: r.accepted || Boolean(l && l.accepted) };
+          rhistory.set(r.id, item);
+          if (l) lhistory.set(l.id, item);
+          (bh.has(key) ? retained : remoteAdded).push(item);
+        }
+        for (const l of local.history) {
+          const key = hkey(l);
+          if (rh.has(key) || bh.has(key) || removed(lmap, l.foodId)) continue;
+          const item = { ...l, foodId: reference(lmap, l.foodId) };
+          lhistory.set(l.id, item);
+          localAdded.push(item);
+        }
+
+        const time = h => {
+          const value = h ? Date.parse(h.createdAt) : NaN;
+          return Number.isFinite(value) ? value : -Infinity;
+        };
+        const added = [];
+        let li = 0, ri = 0;
+        while (li < localAdded.length || ri < remoteAdded.length) {
+          if (li < localAdded.length && (ri >= remoteAdded.length || time(localAdded[li]) > time(remoteAdded[ri]))) added.push(localAdded[li++]);
+          else added.push(remoteAdded[ri++]);
+        }
+        const history = [...added, ...retained].slice(0, 8);
+        const reservedHistory = new Set(history.map(item => item.id));
+        const usedHistory = new Set();
+        for (const item of history) {
+          if (usedHistory.has(item.id)) {
+            item.id = uniqueId(item.id, usedHistory, reservedHistory);
+            reservedHistory.add(item.id);
+          }
+          usedHistory.add(item.id);
+        }
+
+        const filters = {};
+        for (const key of Object.keys(base.filters)) filters[key] = pick(base.filters[key], local.filters[key], remote.filters[key]);
+
+        const decision = st => [st.lastResultId, st.bag, st.rotation];
+        const localChanged = !same(decision(local), decision(base));
+        const remoteChanged = !same(decision(remote), decision(base));
+        let useLocal = localChanged && !remoteChanged;
+        if (localChanged && remoteChanged) {
+          if (localAdded.length && remoteAdded.length) useLocal = time(localAdded[0]) > time(remoteAdded[0]);
+          else useLocal = localAdded.length > 0 || remoteAdded.length === 0;
+        }
+        const chosen = useLocal ? local : remote;
+        const other = useLocal ? remote : local;
+        const mapping = useLocal ? lmap : rmap;
+        let lastResultId = reference(mapping, chosen.lastResultId);
+        let bag = chosen.bag.map(id => reference(mapping, id)).filter(id => id && usedFoodIds.has(id));
+
+        const menuChanged = !same(other.foods, base.foods) || !same(other.filters, base.filters);
+        if (menuChanged) {
+          bag = [];
+          const otherAdded = useLocal ? remoteAdded : localAdded;
+          if (other.lastResultId === null && !otherAdded.length) lastResultId = null;
+        }
+        const otherCleared = base.history.some(h => !other.history.some(item => hkey(item) === hkey(h))) && other.history.length === 0;
+        if (otherCleared && other.lastResultId === null && !(useLocal ? localAdded : remoteAdded).length) lastResultId = null;
+
+        const pool = filterFoods(foods, filters);
+        const index = pool.findIndex(food => food.id === lastResultId);
+        if (index < 0) lastResultId = null;
+        const sourceEntry = chosen.history.find(h => h.foodId === chosen.lastResultId);
+        const mappedEntry = sourceEntry ? (useLocal ? lhistory : rhistory).get(sourceEntry.id) : null;
+        if (sourceEntry && (!mappedEntry || !history.includes(mappedEntry))) lastResultId = null;
+
+        let rotation = chosen.rotation;
+        if (lastResultId) {
+          const pointer = (360 - rotation) % 360;
+          if (Math.floor(pointer / (360 / pool.length)) !== index) {
+            rotation = computeSpinRotation(rotation, index, pool.length, () => 0.5) % 360;
+          }
+        }
+        return {
+          state: normalizeState({ foods, history, filters, bag, lastResultId, rotation }),
+          currentHistoryId: lastResultId && mappedEntry ? mappedEntry.id : null
+        };
+      }
+
+      window.WaimaiCore = { mergeUnsaved, VERSION, DEFAULT_FOODS, TASTES, CATEGORIES, BUDGETS, foodNameKey, filterFoods, createBag, drawNext, computeSpinRotation, createCustomFood, addHistory, normalizeState, formatResult };
     })();
   </script>
 
@@ -469,6 +657,7 @@
         foodForm: $('foodForm'), restoreDefaults: $('restoreDefaults'), toast: $('toast')
       };
       let knownStorage = null;
+      let unsaved = false;
 
       function readSaved() {
         try { return { ok: true, raw: localStorage.getItem(STORAGE_KEY) }; }
@@ -497,7 +686,11 @@
           const raw = JSON.stringify(state);
           localStorage.setItem(STORAGE_KEY, raw);
           knownStorage = raw;
-        } catch (error) { showToast('浏览器没让保存，但这把仍可正常转。'); }
+          unsaved = false;
+        } catch (error) {
+          unsaved = true;
+          showToast('浏览器没让保存，但这把仍可正常转。');
+        }
       }
 
       function showToast(message) {
@@ -740,7 +933,16 @@
         const entry = { id: `draw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, foodId: draw.item.id, foodName: draw.item.name, createdAt: new Date().toISOString(), accepted: false };
         const saved = readSaved();
         const changedElsewhere = saved.ok && saved.raw !== knownStorage;
-        if (changedElsewhere) {
+        if (changedElsewhere && unsaved) {
+          // 转动前已有未保存的改动：带上本次抽取结果，与另一页面的最新存档合并。
+          const localState = { ...state, history: Core.addHistory(state.history, entry, 8) };
+          const merged = Core.mergeUnsaved(decodeSaved(knownStorage), localState, decodeSaved(saved.raw));
+          knownStorage = saved.raw;
+          state = merged.state;
+          currentHistoryId = merged.currentHistoryId;
+          elements.notice.textContent = '';
+          elements.rotor.style.transition = 'none';
+        } else if (changedElsewhere) {
           // 另一页面在本次转动期间改过存档：以最新存档为基础，只并入这次抽取结果。
           const localRotation = state.rotation;
           const localBag = state.bag;
@@ -801,9 +1003,17 @@
         const active = document.activeElement;
         const inMenu = active instanceof Element && elements.menuList.contains(active);
         const menuControl = inMenu ? { id: active.dataset.id, action: active.dataset.action } : null;
-        knownStorage = saved.raw;
-        state = decodeSaved(saved.raw);
-        currentHistoryId = state.history.find(item => item.foodId === state.lastResultId)?.id || null;
+        if (unsaved) {
+          const merged = Core.mergeUnsaved(decodeSaved(knownStorage), state, decodeSaved(saved.raw));
+          knownStorage = saved.raw;
+          state = merged.state;
+          currentHistoryId = merged.currentHistoryId;
+          saveState();
+        } else {
+          knownStorage = saved.raw;
+          state = decodeSaved(saved.raw);
+          currentHistoryId = state.history.find(item => item.foodId === state.lastResultId)?.id || null;
+        }
         elements.notice.textContent = '';
         elements.rotor.style.transition = 'none';
         renderAll();

@@ -24,8 +24,8 @@ function sequence(values) {
   return () => values[index++ % values.length];
 }
 
-test('页面是 v0.1.0 独立应用，不依赖外部 JavaScript', () => {
-  assert.match(html, /v0\.1\.0/);
+test('页面是 v0.1.1 独立应用，不依赖外部 JavaScript', () => {
+  assert.match(html, /v0\.1\.1/);
   assert.match(html, /id="spinButton"/);
   assert.doesNotMatch(html, /<script[^>]+src=/i);
   assert.doesNotMatch(html, /app_17gdumj3z1p|csrfToken|tenantId/i);
