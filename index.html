@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#F6F1E7">
-  <meta name="description" content="外卖吃啥 v0.1.1：按预算、口味和品类筛选，用不重复的公平转盘决定今天吃啥。免登录，数据只保存在当前浏览器。">
-  <title>外卖吃啥 v0.1.1 · 转一下就开饭</title>
+  <meta name="description" content="外卖吃啥 v0.1.2：按预算、口味和品类筛选，用不重复的公平转盘决定今天吃啥。免登录，数据只保存在当前浏览器。">
+  <title>外卖吃啥 v0.1.2 · 转一下就开饭</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23235446'/%3E%3Cpath d='M14 30h36c0 14-7 22-18 22S14 44 14 30Z' fill='%23F2C14E'/%3E%3Cpath d='M20 23c6-8 18-8 24 0M25 17c4-5 10-5 14 0' fill='none' stroke='%23F6F1E7' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&family=Noto+Sans+Mono:wght@400;500;600&display=swap">
@@ -161,6 +161,10 @@
       html { scroll-behavior: auto; }
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     }
+    .storage-backup-notice { position: fixed; z-index: 25; top: 12px; left: 50%; transform: translateX(-50%); width: min(680px, calc(100% - 28px)); max-height: 60vh; overflow: auto; padding: 12px 16px; border: 1px solid var(--yellow); border-radius: 10px; background: var(--white); color: var(--ink); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+    .storage-backup-notice[hidden] { display: none; }
+    .storage-backup-notice p { margin: 0; }
+    .storage-backup-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -172,9 +176,13 @@
       </span>
       <span class="brand-text"><strong>外卖吃啥</strong><span>别再拿“随便”折磨彼此</span></span>
     </div>
-    <span class="version">v0.1.1</span>
+    <span class="version">v0.1.2</span>
   </header>
 
+  <div class="storage-backup-notice" id="storageBackupNotice" hidden>
+    <p id="storageBackupText" role="status" aria-live="polite"></p>
+    <div class="storage-backup-actions" id="storageBackupActions"></div>
+  </div>
   <main id="main">
     <section class="intro" aria-labelledby="pageTitle">
       <p class="eyebrow">今天这顿，不再开会</p>
@@ -290,14 +298,14 @@
     </div>
   </main>
 
-  <footer><span>原创独立实现 · 不登录 · 不上传菜库和历史</span><span>外卖吃啥 / v0.1.1</span></footer>
+  <footer><span>原创独立实现 · 不登录 · 不上传菜库和历史</span><span>外卖吃啥 / v0.1.2</span></footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <noscript><p style="padding:24px;text-align:center">需要启用 JavaScript 才能转动转盘；页面不需要任何账号或授权。</p></noscript>
 
   <script id="core-logic">
     (() => {
       'use strict';
-      const VERSION = 'v0.1.1';
+      const VERSION = 'v0.1.2';
       const TASTES = ['全部', '清淡', '咸香', '香辣', '鲜甜'];
       const CATEGORIES = ['全部', '米饭', '粉面', '面食', '轻食', '西式'];
       const DEFAULT_FOODS = [
@@ -681,15 +689,124 @@
         return decodeSaved(saved.raw);
       }
 
+      const BACKUP_PREFIX = STORAGE_KEY + '.unreadable.';
+      const backedUpOriginals = [];
+      const failedOriginals = [];
+
+      function isUnreadableSaved(raw) {
+        if (raw === null || raw === '') return false;
+        try {
+          const data = JSON.parse(raw);
+          return !data || typeof data !== 'object' || Array.isArray(data);
+        } catch (error) {
+          return true;
+        }
+      }
+
+      function backupUnreadableSaved(raw) {
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith(BACKUP_PREFIX) && localStorage.getItem(key) === raw) return key;
+        }
+        let key;
+        do {
+          key = BACKUP_PREFIX + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        } while (localStorage.getItem(key) !== null);
+        localStorage.setItem(key, raw);
+        if (localStorage.getItem(key) !== raw) throw new Error('备份原文未完整保存');
+        return key;
+      }
+
+      function downloadOriginal(raw) {
+        const blob = new Blob([raw], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'what-to-eat-unreadable-backup.txt';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function showBackupNotice(message, failedOriginal = null) {
+        const notice = $('storageBackupNotice');
+        const hadFocus = notice.contains(document.activeElement);
+        $('storageBackupText').textContent = message;
+        const actions = $('storageBackupActions');
+        actions.replaceChildren();
+        const entries = [...backedUpOriginals];
+        if (failedOriginal !== null && !entries.includes(failedOriginal)) entries.push(failedOriginal);
+        entries.forEach((raw, index) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'text-button';
+          button.textContent = entries.length > 1 ? '下载无法读取的原文 ' + (index + 1) : '下载无法读取的原文';
+          button.addEventListener('click', () => downloadOriginal(raw));
+          actions.append(button);
+        });
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'text-button';
+        close.textContent = '关闭提示';
+        close.addEventListener('click', () => {
+          notice.hidden = true;
+          $('main').setAttribute('tabindex', '-1');
+          $('main').focus({ preventScroll: true });
+        });
+        actions.append(close);
+        notice.hidden = false;
+        if (hadFocus) actions.querySelector('button').focus({ preventScroll: true });
+      }
+
       function saveState() {
+        let backupFailed = false;
         try {
           const raw = JSON.stringify(state);
-          localStorage.setItem(STORAGE_KEY, raw);
+          // 每次保存前检查当前原文，覆盖无法读取的存档前必须先完整备份。
+          const current = localStorage.getItem(STORAGE_KEY);
+          const unreadable = isUnreadableSaved(current);
+          if (unreadable) {
+            try {
+              backupUnreadableSaved(current);
+            } catch (error) {
+              backupFailed = true;
+              if (!failedOriginals.includes(current)) failedOriginals.push(current);
+              showBackupNotice('原来的存档无法读取，备份也失败了，因此没有覆盖原存档。本次改动尚未保存，请先下载原文；腾出浏览器存储空间后再操作一次即可重试。', current);
+              throw error;
+            }
+            if (!backedUpOriginals.includes(current)) backedUpOriginals.push(current);
+          }
+          const showNotice = unreadable || !$('storageBackupNotice').hidden;
+          try {
+            localStorage.setItem(STORAGE_KEY, raw);
+          } catch (error) {
+            if (unreadable) showBackupNotice('原来的存档无法读取，完整原文已备份在当前浏览器中。本次改动尚未保存，可以下载原文。');
+            throw error;
+          }
           knownStorage = raw;
           unsaved = false;
+          if (failedOriginals.length) {
+            // 另一页面可能已经备份并替换了本页此前备份失败的原文。
+            try {
+              for (let i = 0; i < localStorage.length; i += 1) {
+                const key = localStorage.key(i);
+                if (!key || !key.startsWith(BACKUP_PREFIX)) continue;
+                const value = localStorage.getItem(key);
+                if (failedOriginals.includes(value) && !backedUpOriginals.includes(value)) backedUpOriginals.push(value);
+              }
+            } catch (error) {
+              // 读取备份失败不影响已经完成的保存。
+            }
+            failedOriginals.length = 0;
+            if (!backedUpOriginals.length) $('storageBackupNotice').hidden = true;
+          }
+          if (showNotice && backedUpOriginals.length) {
+            showBackupNotice('原来的存档无法读取，完整原文已备份在当前浏览器中，可以下载查看。新的改动已正常保存。');
+          }
         } catch (error) {
           unsaved = true;
-          showToast('浏览器没让保存，但这把仍可正常转。');
+          showToast(backupFailed ? '原存档备份失败，没有覆盖原存档。' : '浏览器没让保存，但这把仍可正常转。');
         }
       }
 
