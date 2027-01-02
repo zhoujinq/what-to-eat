@@ -1,16 +1,16 @@
 # 外卖吃啥 · what-to-eat
 
-**v0.1.2：今天别纠结，转一下就开饭。**
+**v0.1.3：今天别纠结，转一下就开饭。**
 
 一个完全独立、免登录、免授权的外卖决策网页。按预算、口味和品类筛选候选，用 Fisher–Yates 无放回随机袋公平抽取；转盘只是仪式感，结果先于动画确定。
 
 ## 直接使用
 
-- 在线网页：https://g97aoekjur.doubao.link/app/app_17jfe4y3dsw
+- 在线网页：https://zhoujinq.github.io/what-to-eat/
 - GitHub：https://github.com/zhoujinq/what-to-eat
 - 本地：直接双击 `index.html`，无需安装依赖或启动服务。
 
-## v0.1.2 已实现
+## v0.1.3 已实现
 
 - 12 道原创默认候选，包含估计价格、送达时间、品类、口味和食用备注。
 - 预算、口味、品类组合筛选，以及无候选空态和一键恢复。

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#F6F1E7">
-  <meta name="description" content="外卖吃啥 v0.1.2：按预算、口味和品类筛选，用不重复的公平转盘决定今天吃啥。免登录，数据只保存在当前浏览器。">
-  <title>外卖吃啥 v0.1.2 · 转一下就开饭</title>
+  <meta name="description" content="外卖吃啥 v0.1.3：按预算、口味和品类筛选，用不重复的公平转盘决定今天吃啥。免登录，数据只保存在当前浏览器。">
+  <title>外卖吃啥 v0.1.3 · 转一下就开饭</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23235446'/%3E%3Cpath d='M14 30h36c0 14-7 22-18 22S14 44 14 30Z' fill='%23F2C14E'/%3E%3Cpath d='M20 23c6-8 18-8 24 0M25 17c4-5 10-5 14 0' fill='none' stroke='%23F6F1E7' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
   <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&family=Noto+Sans+Mono:wght@400;500;600&display=swap">
@@ -176,7 +176,7 @@
       </span>
       <span class="brand-text"><strong>外卖吃啥</strong><span>别再拿“随便”折磨彼此</span></span>
     </div>
-    <span class="version">v0.1.2</span>
+    <span class="version">v0.1.3</span>
   </header>
 
   <div class="storage-backup-notice" id="storageBackupNotice" hidden>
@@ -298,14 +298,14 @@
     </div>
   </main>
 
-  <footer><span>原创独立实现 · 不登录 · 不上传菜库和历史</span><span>外卖吃啥 / v0.1.2</span></footer>
+  <footer><span>原创独立实现 · 不登录 · 不上传菜库和历史</span><span>外卖吃啥 / v0.1.3</span></footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <noscript><p style="padding:24px;text-align:center">需要启用 JavaScript 才能转动转盘；页面不需要任何账号或授权。</p></noscript>
 
   <script id="core-logic">
     (() => {
       'use strict';
-      const VERSION = 'v0.1.2';
+      const VERSION = 'v0.1.3';
       const TASTES = ['全部', '清淡', '咸香', '香辣', '鲜甜'];
       const CATEGORIES = ['全部', '米饭', '粉面', '面食', '轻食', '西式'];
       const DEFAULT_FOODS = [
